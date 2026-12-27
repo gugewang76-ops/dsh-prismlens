@@ -1,6 +1,6 @@
 import { displayFields, columnDisplay } from './native-display.js'
 // DSH model proposals are data only. This module has no access to Prism, files or the run service.
-import { checkStudyLanguage, nonNormalHint, unequalHint } from './study-language.js'
+import { checkStudyLanguage, groupReferenceWarning, nonNormalHint, unequalHint } from './study-language.js'
 import { parseNativeIntent, nativeInstruction as studyText } from './native-intent.mjs'
 import { fillNativePlan, isMatched, validateNativeShape } from './native-plan.js'
 
@@ -412,6 +412,8 @@ export async function proposeNative(services, req, signal) {
     return { plan: null, reply: '请先核对设计。', questions: [e.message], warnings: [] }
   }
   const parsed = parseNativeIntent(input.text, input.names, input.previous ?? {})
+  if (parsed.warnings.includes(groupReferenceWarning))
+    return { plan: null, reply: '请先核对组名。', questions: [groupReferenceWarning], warnings: [] }
   const requestPrompt = parsed.warnings.length
     ? prompt
     : withPlanHints(prompt, parsed.changes, !!input.previous)

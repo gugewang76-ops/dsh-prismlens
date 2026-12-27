@@ -8,6 +8,7 @@ import { verifyReadback } from './windows.js'
 import { validateNativeGroups, validateNativePlan } from './native-plan.js'
 import { validateFactor, validateFactorPlan } from './factor-plan.js'
 import { buildFactorPzfx, verifyFactorReadback } from './factor-prism.js'
+import { needsOrderCheck, swapStudy, assessOrder } from './factor-order.js'
 import { factorOmnibus } from './factor-omnibus.js'
 
 const maxProject = 32 * 1024 * 1024
@@ -20,7 +21,7 @@ const sameFile = (a, b) => a.dev === b.dev && a.ino === b.ino
 const regular = (s) => s.isFile() && !s.isSymbolicLink() && s.nlink === 1n
 const duplicate = '已有 Prism 任务。请等待当前任务结束，再检查 PrismLens 目录的 .running 文件。'
 const unsafe = '发现链接、文件被替换或目录异常。已停止处理，请检查本机 PrismLens 目录。'
-const untrusted = '旧工程不存在、已被修改或未通过本机核验。请保留原件并从数据重新分析。'
+const untrusted = '旧工程不存在、已被修改或未通过本机核验。请先检查编号和任务进度，保留原件，避免重复运行。'
 
 // Never relay system exceptions, the helper's stdout/stderr, or private logs.
 export class NativeJobError extends Error {}
@@ -274,6 +275,56 @@ function hashData(factor, pzfx) {
   )
 }
 
+// Graph revisions keep the exact analysis output. This separately pins a
+// transposition result to the statistics, while permitting a new image.
+const analysisHash = (out) =>
+  sha(JSON.stringify([out.version, out.observations, out.results, out.comparisons]))
+
+async function checkOrientation(folder, id, job, out, launch, ensureSafe) {
+  requireThat(typeof launch === 'function', '本轮需要在本机另建行列互换复核工程，未完成前请勿使用本轮结果。')
+  const swapped = swapStudy(job.factor, job.plan)
+  const dir = join(folder, 'transpose')
+  await ensureSafe()
+  await mkdir(dir, { mode: 0o700 })
+  const identity = await directory(dir)
+  const verify = async () => {
+    await ensureSafe()
+    await unchanged(dir, identity)
+  }
+  const { rowTitle, colTitle, yTitle } = swapped.factor
+  await create(dir, 'factor.json', JSON.stringify({ rowTitle, colTitle, yTitle }))
+  await create(dir, 'plans.json', JSON.stringify([swapped.plan]))
+  await create(dir, 'sim.pzfx', buildFactorPzfx(swapped.factor))
+  await verify()
+  try {
+    await launch(dir)
+    await verify()
+    const reverse = await inspect(dir, swapped)
+    await verify()
+    const check = assessOrder(job.factor, job.plan, out, swapped, reverse)
+    const orderCheck = {
+      ...check,
+      sourceId: id,
+      projectHash: reverse.projectHash,
+      outputHash: payloadHash(reverse),
+    }
+    requireThat(JSON.stringify(orderCheck).length < 12000, '行列复核记录过长。')
+    // The primary project could have been touched during the second run.
+    const primary = await inspect(folder, job)
+    requireThat(
+      primary.projectHash === out.projectHash && payloadHash(primary) === payloadHash(out),
+      '原工程在行列复核期间发生变化。',
+    )
+    await verify()
+    return orderCheck
+  } catch (e) {
+    throw new NativeJobError(
+      '行列互换复核未完成，本版不能作为成功结果。请检查任务目录的 transpose 子目录。' +
+        (e instanceof NativeJobError ? e.message : ''),
+    )
+  }
+}
+
 function addSimpleTests(response, factor, plan) {
   if (
     factor &&
@@ -324,6 +375,24 @@ export async function resumeNativeJob(home, request) {
     const key = await localKey(root, false)
     const folder = join(root, 'lab-' + jobId)
     const prior = await directory(folder)
+    // A reloaded page may try to recover the job before the original RPC
+    // has written its signed receipt. Never suggest rerunning a live job.
+    // The lock is advisory only. It never serves as evidence of completion.
+    const receiptPresent = await lstat(join(folder, receiptFile)).then(
+      () => true,
+      () => false,
+    )
+    if (!receiptPresent) {
+      const active = await read(root, '.running', 32768).catch(() => null)
+      if (active?.toString('utf8') === folder) {
+        throw new NativeJobError(
+          '本轮任务仍在运行或上次中断后尚未释放。请先核对专用窗口，等待完成后用同一编号核验，勿重复运行。',
+        )
+      }
+      throw new NativeJobError(
+        '这个任务目录尚无成功回执。请先确认任务是否已结束，检查本机进度和错误记录。请勿直接重复运行。',
+      )
+    }
     const { plan, record } = await loadBase(root, jobId, key, dataHash, { groups, factor })
     requireThat(
       typeof record.outputHash === 'string',
@@ -337,6 +406,12 @@ export async function resumeNativeJob(home, request) {
     await unchanged(root, rootStat)
     await unchanged(folder, prior)
     const receipt = { jobId, folder, ...out, reused: !!record.baseId, resumed: true }
+    if (needsOrderCheck(factor, plan)) {
+      if (record.orderCheck) {
+        requireThat(record.analysisHash === analysisHash(out), untrusted)
+        receipt.orderCheck = record.orderCheck
+      } else receipt.orderCheck = { status: 'legacy' }
+    }
     addSimpleTests(receipt, factor, plan)
     const result = { plan, index: record.revision, receipt }
     requireThat(JSON.stringify(result).length < 1799000, '结果过大，请在原任务目录查看工程。')
@@ -349,11 +424,45 @@ export async function resumeNativeJob(home, request) {
 
 // The RPC entry point always passes os.homedir(); tests pass a private temp
 // directory. This module has no dependency on a GUI or process launcher.
+// A short-lived reservation can be displayed before the slow Prism call.
+// Only the host chooses directory IDs. Issuing an ID does not access any
+// project, read input, start Prism or authorize an unconfirmed request.
+const reservations = new Map()
+export function reserveNativeJob(request) {
+  requireThat(
+    request?.op === 'nativeReserve' &&
+      request.confirmed === true &&
+      Object.keys(request).length === 3 &&
+      Object.hasOwn(request, 'kind') &&
+      ['column', 'grouped'].includes(request.kind),
+    '请先核对数据和方案并确认运行，再申请任务编号。',
+  )
+  const now = Date.now()
+  for (const [id, item] of reservations) if (item.until <= now) reservations.delete(id)
+  requireThat(reservations.size < 64, '预留编号过多。请检查是否重复提交，稍后再试。')
+  const jobId = randomBytes(16).toString('hex')
+  reservations.set(jobId, { jobId, kind: request.kind, until: now + 120000 })
+  return { jobId }
+}
+
+function takeReservation(request, factor) {
+  // Older DSH clients have no preflight. They still receive a fresh server ID.
+  if (!Object.hasOwn(request, 'reservation')) return randomBytes(16).toString('hex')
+  const id = request.reservation
+  const entry = typeof id === 'string' && jobPattern.test(id) ? reservations.get(id) : null
+  requireThat(
+    entry && entry.until > Date.now() && entry.kind === (factor ? 'grouped' : 'column'),
+    '任务编号已失效、已使用或与表格类型不符。请先核验已有任务，确认没有重复执行。',
+  )
+  reservations.delete(id)
+  return entry.jobId
+}
+
 export async function stageNativeJob(home, request) {
   const job = compileNativeRequest(request)
-  const { factor, plan, pzfx, baseId } = job
+  const { groups, factor, plan, pzfx, baseId } = job
   const dataHash = hashData(factor, pzfx)
-  const jobId = randomBytes(16).toString('hex')
+  const jobId = takeReservation(request, factor)
   let lock
   try {
     const root = join(await realpath(home), 'PrismLens')
@@ -364,6 +473,23 @@ export async function stageNativeJob(home, request) {
     lock = await acquire(root, rootStat)
     const key = await localKey(root, !baseId)
     const prior = baseId ? await loadBase(root, baseId, key, dataHash, job) : null
+    let expectedAnalysis = null
+    if (prior) {
+      // Even a pre-0.7.2 job can establish a baseline from its authenticated
+      // output. Never accept a changed CSV/PNG as evidence for the next edit.
+      const parent = join(root, 'lab-' + baseId)
+      const before = await directory(parent)
+      const { projectHash, ...out } = await inspect(parent, { groups, factor, plan: prior.plan })
+      await unchanged(parent, before)
+      requireThat(
+        projectHash === prior.record.projectHash &&
+          typeof prior.record.outputHash === 'string' &&
+          payloadHash(out) === prior.record.outputHash,
+        '旧版工程的结果或图像未通过核验。请保留原件并核对任务。',
+      )
+      expectedAnalysis = analysisHash(out)
+      if (prior.record.analysisHash) requireThat(expectedAnalysis === prior.record.analysisHash, untrusted)
+    }
     await unchanged(root, rootStat)
     const folder = join(root, 'lab-' + jobId)
     await mkdir(folder, { mode: 0o700 })
@@ -384,10 +510,25 @@ export async function stageNativeJob(home, request) {
     return {
       folder,
       release: lock.release,
-      async finish() {
+      async finish(launchOrderCheck) {
         await ensureSafe()
         const { projectHash, ...out } = await inspect(folder, job)
+        const frozen = analysisHash(out)
+        if (prior)
+          requireThat(frozen === expectedAnalysis, '改图时原检验或比较结果发生变化，本版未通过核验。')
         const response = { jobId, folder, ...out, reused: !!prior }
+        if (needsOrderCheck(factor, plan)) {
+          response.orderCheck =
+            prior?.record.orderCheck ||
+            (await checkOrientation(
+              folder,
+              jobId,
+              job,
+              { projectHash, ...out },
+              launchOrderCheck,
+              ensureSafe,
+            ))
+        }
         addSimpleTests(response, factor, plan)
         requireThat(JSON.stringify(response).length < 1799000, '结果超过面板回传限制，请在本机任务目录核对。')
         const record = {
@@ -399,6 +540,8 @@ export async function stageNativeJob(home, request) {
           plan,
           revision: prior ? (prior.record.revision ?? 1) + 1 : 1,
           outputHash: payloadHash(out),
+          analysisHash: frozen,
+          ...(response.orderCheck ? { orderCheck: response.orderCheck } : {}),
         }
         await ensureSafe()
         await create(folder, receiptFile, JSON.stringify({ record, mac: sign(record, key).toString('hex') }))

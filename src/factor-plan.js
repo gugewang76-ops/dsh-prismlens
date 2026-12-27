@@ -1,4 +1,4 @@
-import { checkStudyLanguage } from './study-language.js'
+import { checkStudyLanguage, checkGroupReferences } from './study-language.js'
 // The panel, the model boundary and the local host share one checked plan.
 // Actual readings and subject identifiers belong only to the data layer.
 import { matchDescription, validateFactor, validateFactorMeta, parseFactor } from './factor-data.js'
@@ -533,7 +533,16 @@ function levelPairs(scope, names, dimension, display = false) {
       /只比(?:较)?|仅比(?:较)?|指定(?:比较|组对|水平|以下)|(?:对照|参照)水平|(?:为|设为)对照|选择性|部分(?:组对|比较)|\bvs\.?|\bversus\b|只对|仅对|与对照|同对照|与首列|与首行/.test(
         part,
       )
+    if (!count) checkGroupReferences(marked)
     if (!requested && !count && !/、/.test(marked) && !display) continue
+    if (
+      count > 1 ||
+      display ||
+      requested ||
+      comparing.test(part) ||
+      /(?:各|其他|所有|其余)(?:行|列|组|水平)/.test(part)
+    )
+      checkGroupReferences(marked)
     if (
       count === 1 &&
       /(?:各|所有|其余|其他)(?:行|列|组|水平).*(?:与|和|跟)|分别(?:与|和|跟)(?:其他|其余|各|所有)/.test(

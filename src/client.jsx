@@ -1,3 +1,4 @@
+import { requestWithId } from './job-memory.js'
 import React from 'react'
 import { App } from './app.jsx'
 import { definition, key } from './wire.js'
@@ -47,12 +48,15 @@ export function apply(ctx) {
     },
     'prismlens remote',
   )
-  async function rpc(request) {
+  const rpc = (request) => requestWithId(send, request)
+  async function send(request) {
     await mount
     for (let i = 0; i < 30 && !invoke; i++) await new Promise((r) => setTimeout(r, 100))
     if (!invoke) throw Error('暂时无法连接 DSH 后台，可继续离线预览。')
     // Allow the host time to re-open and verify even a large grouped figure.
-    const signal = AbortSignal.timeout(request.op === 'nativeTest' ? 650000 : 85000)
+    const signal = AbortSignal.timeout(
+      request.op === 'nativeTest' ? (request.plan?.design === 'mixedBoth' ? 1250000 : 650000) : 85000,
+    )
     const result = await invoke(JSON.stringify(request), signal)
     if (!result?.ok) {
       if (request.op === 'factorPropose' || request.op === 'nativePropose' || request.op === 'propose')

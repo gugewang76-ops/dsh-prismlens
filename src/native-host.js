@@ -50,10 +50,10 @@ export async function runNativeTest(request) {
   if (request?.confirmed !== true) throw Error('请核对数据与分析方案，在本机确认后再运行。')
   if (process.platform !== 'win32') throw Error('须在已安装 Prism 的 Windows 本机 DSH 中运行。')
   const job = await stageNativeJob(homedir(), request)
-  try {
+  const run = async (folder) => {
     try {
       await launch(helper, [], {
-        cwd: job.folder,
+        cwd: folder,
         windowsHide: true,
         timeout: request?.plan?.method === 'twoWay' ? 600000 : 420000,
         maxBuffer: 16384,
@@ -64,7 +64,10 @@ export async function runNativeTest(request) {
       if (reasons.has(e.code)) throw new NativeJobError(reasons.get(e.code))
       throw new NativeJobError('原生任务已停止，请在本机检查 error.txt 和 progress.txt。')
     }
-    return await job.finish()
+  }
+  try {
+    await run(job.folder)
+    return await job.finish(run)
   } catch (e) {
     const reason = e instanceof NativeJobError ? e.message : '无法核验本次原生输出，请检查本机任务文件。'
     throw Error(reason + ' 任务目录 ' + job.folder)

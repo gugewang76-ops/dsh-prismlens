@@ -110,7 +110,7 @@ function Prism({ spec: s, report: r, rpc, status, refresh, notify, blocked, repl
         review(null)
       } else {
         const note = [
-          'PrismLens 0.7.1 · GraphPad Prism 官方脚本包',
+          'PrismLens 0.7.3 · GraphPad Prism 官方脚本包',
           ...prismPlan(s),
           '',
           '请将整个 ZIP 解压到一个新文件夹。保存其他工作，确保 Prism 无阻塞弹窗。',
@@ -531,7 +531,7 @@ export function App({ session, rpc }) {
           <img src={logo} alt="" width="36" height="36" />
           <div>
             <h1>统计绘图助手</h1>
-            <small>PrismLens · 0.7.1</small>
+            <small>PrismLens · 0.7.3</small>
           </div>
           <span className="pl-flex" />
           {tab === 5 ? (

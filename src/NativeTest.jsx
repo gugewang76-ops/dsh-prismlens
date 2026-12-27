@@ -1,6 +1,6 @@
 import { spreadLabels, columnDisplaySummary, cleanColumnDisplay } from './native-display.js'
 import { styleFonts } from './native-style.js'
-import ResumePanel, { rememberJob } from './ResumePanel.jsx'
+import ResumePanel, { JobNotice, rememberJob } from './ResumePanel.jsx'
 import React, { useEffect, useRef, useState } from 'react'
 import NativeStyle from './NativeStyle.jsx'
 import { styleFields, styleSummary, mergeStyle } from './native-style.js'
@@ -688,6 +688,7 @@ export default function NativeTest({ rpc, groups, model = false }) {
             可在此核对方案。实际执行需要连接 Windows 本机 DSH。
           </div>
         )}
+        {available && <JobNotice running={busy === 'run'} />}
         {active && !last && available && <ResumePanel busy={pending} onResume={resume} />}
         {active && (
           <>

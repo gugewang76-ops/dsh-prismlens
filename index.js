@@ -1,3 +1,4 @@
+import { reserveNativeJob } from './src/native-audit.js'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { descriptors, key, pkg } from './src/wire.js'
@@ -6,6 +7,7 @@ import { proposeFactor } from './src/factor-ai.js'
 import { runNativeTest, resumeNative, checkNative } from './src/native-host.js'
 import { runPrism } from './src/windows.js'
 import { interpret } from './src/intent.js'
+import { groupReferenceWarning } from './src/study-language.js'
 import { checkPatch, initial } from './src/model.js'
 export const name = 'prismlens'
 export const inject = ['tools', 'skills']
@@ -28,6 +30,8 @@ export async function propose(services, request, signal) {
     throw Error('请核对分组和问题。')
   const base = initial([names], false)
   const state = { ...base, ...checkPatch(base, settings) }
+  const preflight = interpret(text, { ...state, groups: names.map((name) => ({ name })) })
+  if (preflight.questions.includes(groupReferenceWarning)) return preflight
   try {
     const message = JSON.stringify({ names, counts, text, settings })
     const answer = await callModelForPlan(services, signal, prompt, message)
@@ -58,12 +62,13 @@ export async function handle(req, services, signal) {
     return {
       windows: process.platform === 'win32',
       model: !!(route?.provider && route.model && typeof services?.llm?.prepareCall === 'function'),
-      version: '0.7.1',
+      version: '0.7.3',
     }
   }
   if (req?.op === 'nativeCheck' && Object.keys(req).length === 1) return checkNative()
   if (req?.op === 'nativePropose') return proposeNative(services, req, signal)
   if (req?.op === 'factorPropose') return proposeFactor(services, req, signal)
+  if (req?.op === 'nativeReserve' && process.platform === 'win32') return reserveNativeJob(req)
   if (req?.op === 'nativeResume' && req.confirmed === true) return resumeNative(req)
   if (req?.op === 'nativeTest' && req.confirmed === true) return runNativeTest(req)
   if (req?.op === 'propose') return propose(services, req, signal)

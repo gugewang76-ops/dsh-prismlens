@@ -1,6 +1,6 @@
 {
   "name": "dsh-prismlens",
-  "version": "0.7.1",
+  "version": "0.7.3",
   "description": "统计绘图助手 · PrismLens for DSH. Plan comparisons, run native GraphPad Prism analyses and revise editable graphs on Windows.",
   "license": "UNLICENSED",
   "private": true,

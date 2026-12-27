@@ -175,3 +175,126 @@ test('Valid grouped and column controls remain usable', () => {
   assert.equal(tryit('3', '三组独立，单因素 ANOVA，比较第 1 组与第 3 组，Bonferroni 校正').pairs[0][1], 2)
   assert.equal(tryit('F', '各处理组合独立，每行内比较各列，标注星号，只标 P < 0.05').onlySignificant, true)
 })
+
+import { interpret } from '../src/intent.js'
+import { handle } from '../index.js'
+import { groupReferenceWarning } from '../src/study-language.js'
+
+const labels = ['对照组', '低剂量组', '高剂量组']
+const looksAlike = labels.map((name, i) => ({ name, values: [1 + i, 4 + i, 5 + i] }))
+const matched = parseFactor(
+  '时间,组别,数值\n' +
+    ['早期', '中期', '晚期']
+      .flatMap((r) => looksAlike.flatMap((g) => g.values.map((x) => [r, g.name, x].join(','))))
+      .join('\n'),
+)
+const ct = '各组独立，普通单因素 ANOVA，',
+  ft = '各组合独立，普通双因素 ANOVA，每行内比较各列，'
+const target = '，Bonferroni 校正'
+const cplan = proposeNativeLocal(ct + '所有组两两比较，Tukey 校正，标星号', looksAlike).plan
+const fplan = proposeFactorLocal(ft + '所有两两比较，Šídák 校正，标星号', matched).plan
+test('check a whole reference before testing a pair or filtering the graph', () => {
+  for (const pair of [
+    '阳性对照组与高剂量组',
+    '对照组与高剂量组甲',
+    '对照组与高剂量组-2',
+    '对照组与高剂量组A',
+    '低剂量组和非对照组',
+    '对照组与高剂量组、阳性对照组与低剂量组',
+    '对照组和阳性高剂量组',
+    '安慰剂组与对照组比较',
+  ]) {
+    const c = proposeNativeLocal(ct + '只比较' + pair + target, looksAlike)
+    const f = proposeFactorLocal(ft + '只比较' + pair + target, matched)
+    assert.equal(c.plan, null, 'Column ' + pair)
+    assert.equal(f.plan, null, 'Grouped ' + pair)
+    assert.equal(
+      proposeNativeLocal('改成箱线图，只标' + pair, looksAlike, cplan).plan,
+      null,
+      'Column graph ' + pair,
+    )
+    assert.equal(
+      proposeFactorLocal('改成折线图，只标' + pair, matched, fplan).plan,
+      null,
+      'Grouped graph ' + pair,
+    )
+    assert.ok(
+      interpret('只比较' + pair, { groups: looksAlike, design: 'independent' }).questions.length,
+      'preview ' + pair,
+    )
+  }
+  for (const pair of ['对照组与高剂量组', '高剂量组 vs 对照组', '对照组和高剂量组']) {
+    assert.deepEqual(proposeNativeLocal(ct + '只比较' + pair + target, looksAlike).plan.pairs, [[0, 2]])
+    assert.deepEqual(proposeFactorLocal(ft + '只比较' + pair + target, matched).plan.pairs, [[0, 2]])
+    assert.deepEqual(proposeNativeLocal('只标' + pair, looksAlike, cplan).plan.shown, [[0, 2]])
+    assert.deepEqual(proposeFactorLocal('只标' + pair, matched, fplan).plan.shown, [[0, 2]])
+  }
+  assert.equal(proposeNativeLocal(ct + '以假对照组为对照，Dunnett 校正', looksAlike).plan, null)
+  assert.equal(proposeNativeLocal(ct + '以对照组为对照，Dunnett 校正', looksAlike).plan.correction, 'dunnett')
+  assert.equal(proposeNativeLocal(ct + '各组与对照组比较' + target, looksAlike).plan.pairs.length, 2)
+  assert.deepEqual(
+    proposeNativeLocal(ct + '只比较阳性对照组与高剂量组' + target, [
+      ...looksAlike,
+      { name: '阳性对照组', values: [1, 2, 3] },
+    ]).plan.pairs,
+    [[2, 3]],
+  )
+  assert.equal(
+    proposeNativeLocal(
+      ct + '只比较 Positive Control vs High' + target,
+      ['Control', 'Low', 'High'].map((name, i) => ({ ...looksAlike[i], name })),
+    ).plan,
+    null,
+  )
+})
+test('partial references do not reach model calls in any workspace', async () => {
+  const bad = '只比较阳性对照组与高剂量组' + target
+  const meta = {
+    rowTitle: '时间',
+    colTitle: '组别',
+    yTitle: '数值',
+    rows: matched.rows,
+    cols: matched.cols,
+    counts: matched.cells.map((row) => row.map((v) => v.length)),
+  }
+  const signal = new AbortController().signal
+  const services = new Proxy(
+    {},
+    {
+      get() {
+        throw Error('Should not consult model')
+      },
+    },
+  )
+  for (const req of [
+    { op: 'propose', names: labels, counts: [3, 3, 3], text: bad, settings: {} },
+    { op: 'nativePropose', names: labels, counts: [3, 3, 3], text: ct + bad, previous: null },
+    { op: 'factorPropose', meta, text: ft + bad, previous: null },
+  ]) {
+    const out = await handle(req, services, signal)
+    assert.ok(!out.plan)
+    assert.deepEqual(out.questions, [groupReferenceWarning])
+  }
+})
+
+test('unspecified names cannot turn into every Tukey pair or the entire display', () => {
+  for (const phrase of [
+    '比较不存在组和错误组',
+    '只比较一号组与二号组',
+    '指定阴性组和阳性组',
+    '与安慰剂组比较',
+    '只比较未知甲',
+    '以安慰剂组做参照',
+    '只显示未知组',
+    '只标未知组和错误组',
+    '未知组和错误组',
+  ]) {
+    const request = phrase + '，Tukey 校正'
+    assert.equal(proposeNativeLocal(ct + request, looksAlike).plan, null, 'Column ' + phrase)
+    assert.equal(proposeFactorLocal(ft + request, matched).plan, null, 'Grouped ' + phrase)
+  }
+  for (const phrase of ['比较所有组', '全部两两比较', '比较各组']) {
+    assert.equal(proposeNativeLocal(ct + phrase + '，Tukey 校正', looksAlike).plan.pairs.length, 3)
+    assert.deepEqual(proposeFactorLocal(ft + phrase + '，Tukey 校正', matched).plan.pairs, [])
+  }
+})

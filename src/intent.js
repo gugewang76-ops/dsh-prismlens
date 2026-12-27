@@ -1,3 +1,4 @@
+import { checkGroupReferences } from './study-language.js'
 // Offline suggestions only. A caller reviews the patch before applying it.
 // Group indices and their order always refer to the supplied table.
 const labels = {
@@ -34,7 +35,7 @@ const colorMap = {
   grey: '#8995A4',
 }
 const roleNames = [
-  ['control', 'ctrl', '对照', '对照组', '空白对照', '空白对照组'],
+  ['control', 'ctrl', '对照', '对照组'],
   ['model', '模型', '模型组', '造模组'],
   ['low', 'low dose', 'low-dose', '低剂量', '低剂量组', '低组'],
   ['high', 'high dose', 'high-dose', '高剂量', '高剂量组', '高组'],
@@ -369,6 +370,11 @@ export function interpret(text, spec) {
   s = style(s, spec, patch, questions, warnings)
   const tagged = tokenizer(groups)(s)
   if (tagged.includes('\0?\0')) return ask('有多个组对应同一名称，请先消除表头或别名的歧义。')
+  try {
+    for (const part of tagged.split(/[,;。!?\n]/)) checkGroupReferences(part, true)
+  } catch (error) {
+    return ask(error.message)
+  }
   const clean = tagged
     .split(/[,;。!?\n]/)
     .map((part) => {

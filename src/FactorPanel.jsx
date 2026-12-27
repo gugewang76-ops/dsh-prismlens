@@ -1,4 +1,4 @@
-import ResumePanel, { rememberJob } from './ResumePanel.jsx'
+import ResumePanel, { JobNotice, rememberJob } from './ResumePanel.jsx'
 import React, { useEffect, useMemo, useRef, useState } from 'react'
 import {
   parseFactor,
@@ -15,6 +15,7 @@ import {
   factorTypography,
   proposeFactorLocal,
 } from './factor-plan.js'
+import { needsOrderCheck, needsLegacyDfWarning } from './factor-order.js'
 import { matchDescription } from './factor-data.js'
 import { comparisonRows, terms, termDetails, comparisonDetails, varianceNotes } from './factor-results.js'
 import { nativeSchemes } from './native-plan.js'
@@ -22,6 +23,11 @@ import NativeStyle from './NativeStyle.jsx'
 import { mergeStyle, styleSummary, styleFonts, styleSize } from './native-style.js'
 
 const css = [
+  '.pl-factor .pf-order{display:grid;gap:8px;padding:12px;border-radius:8px;overflow-wrap:anywhere;min-width:0;font-size:13px;line-height:1.55}',
+  '.pl-factor .pf-order-ok{background:#edf8f5;border:1px solid #a4d8cd;color:#15534a}.pl-factor .pf-order-alert{background:#fff5e5;border:1px solid #d4983a;color:#733611}',
+  '.pl-factor .pf-order p{margin:0}.pl-factor .pf-order small{display:block;margin-top:3px;line-height:1.45;white-space:normal;min-width:84px}.pl-factor .pf-order td{vertical-align:top;white-space:normal}',
+  '.pl-factor .pf-order summary{color:inherit}.pl-factor .pf-order code{word-break:break-all;font-size:12px}',
+
   '.pl-factor{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);align-items:start;gap:24px;font-size:13px;line-height:1.6;overflow-wrap:anywhere}',
   '.pl-factor .pf-stack{display:grid;grid-template-columns:minmax(0,1fr);gap:12px;min-width:0}',
   '.pl-factor .pf-row,.pl-factor .pf-head,.pl-factor .pf-check{display:flex;align-items:center;gap:8px;flex-wrap:wrap}',
@@ -944,6 +950,120 @@ function SimpleTests({ data }) {
     </section>
   )
 }
+function OrderReview({ receipt }) {
+  const info = receipt.orderCheck
+  const state = info?.status || 'legacy'
+  const ok = state === 'same'
+  const comparison = info?.comparisons
+  const headline =
+    {
+      same: '行列互换复核 · 导出精度内一致',
+      different: '需要复核 · 交换行列后结果有差异',
+      unavailable: '需要复核 · 无法完整比对两份输出',
+      legacy: '历史工程 · 尚未做行列互换复核',
+    }[state] || '需要复核'
+  return (
+    <section
+      className={'pf-order ' + (ok ? 'pf-order-ok' : 'pf-order-alert')}
+      aria-label="行列互换复核"
+      data-review={state}
+    >
+      <strong>{headline}</strong>
+      {ok ? (
+        <p>
+          在同一版本的 Prism
+          中交换行列与比较方向，固定效应和计划比较在导出精度内相符。此检查不能替代对配对、缺测原因和模型假设的判断。
+        </p>
+      ) : state === 'legacy' ? (
+        <p>
+          本次仅恢复原有文件。请先保留原件，重开对话重新分析，或在下次续改时确认补做复核。复核前请勿直接据此下结论。
+        </p>
+      ) : (
+        <p>
+          暂缓解读有差异或无法核对的检验。请核实配对、缺测结构和模型设置，必要时用其他统计软件独立复算。不要根据
+          P 值大小选择报告哪一版。
+        </p>
+      )}
+      {!!info?.terms?.length && (
+        <div className="pf-flow">
+          <table aria-label="原表和转置表的固定效应">
+            <thead>
+              <tr>
+                <th>变异来源</th>
+                <th>原表</th>
+                <th>行列互换</th>
+              </tr>
+            </thead>
+            <tbody>
+              {info.terms.map(({ left, right, diff }) => (
+                <tr key={left.label}>
+                  <td>
+                    {left.label}
+                    {diff.length > 0 && <small>差异项 · {diff.join('、')}</small>}
+                  </td>
+                  {[left, right].map((t, k) => (
+                    <td key={k}>
+                      <b>P {t.value}</b>
+                      <small>
+                        {t.statistic}
+                        {t.epsilon ? ' · ε ' + t.epsilon : ''}
+                      </small>
+                    </td>
+                  ))}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+      {comparison === 'same' && <p>{info.count} 对计划比较的均值差、校正 P 值、置信区间和标注一致。</p>}
+      {comparison === 'different' && (
+        <p>
+          <b>两份组间比较表有差异，暂勿使用图中显著性标注。</b>
+        </p>
+      )}
+      {comparison === 'unknown' && <p>组间比较未能完整核对。请在 Prism 中逐项查看。</p>}
+      {info?.sourceId && (
+        <details>
+          <summary>查看复核记录位置</summary>
+          <p>以下图和结果表保留原始排列。复核记录来自本机任务目录，续改和恢复沿用上次记录。</p>
+          <code>PrismLens/lab-{info.sourceId}/transpose/project.prism</code>
+        </details>
+      )}
+    </section>
+  )
+}
+
+function DegreesNote({ factor, plan }) {
+  if (!needsLegacyDfWarning(factor, plan)) return null
+  return (
+    <section className="pf-order pf-order-alert" aria-label="混合模型自由度提醒">
+      <strong>含缺测或组间人数不等，请复核混合模型的 P 值</strong>
+      <p>
+        Prism 10.6 使用旧版分母自由度方法（Legacy）。在这类数据中，P
+        值可能偏大或偏小。正式报告前请核对缺测机制和模型假设，并独立复算。
+      </p>
+      {needsOrderCheck(factor, plan) && (
+        <p>行列互换只能检查两次导出的结果是否一致，无法验证自由度方法是否适用。</p>
+      )}
+      <details>
+        <summary>查看方法说明</summary>
+        <p>
+          本机只调用已适配的 Prism 10.6，没有应用 Kenward–Roger 或 Satterthwaite
+          方法。请在其他软件或版本中复核时记录所用方法。
+        </p>
+        <a
+          href="https://www.graphpad.com/updates/prism-11-2-0-release-notes"
+          target="_blank"
+          rel="noreferrer noopener"
+        >
+          GraphPad 官方说明（英文）
+        </a>
+      </details>
+    </section>
+  )
+}
+
 function Result({ last }) {
   const { factor: f, plan: p, receipt: r } = last
   const termInfo = termDetails(r.results, f)
@@ -977,6 +1097,8 @@ function Result({ last }) {
           {corrected && ' · 不假定球形性，详见原生结果中的 Geisser–Greenhouse ε'}
         </div>
       )}
+      <DegreesNote factor={f} plan={p} />
+      {needsOrderCheck(f, p) && <OrderReview receipt={r} />}
       {!!variance.length && (
         <div className="pf-warn">
           Prism 输出的方差显示为 0（{variance.join('、')}
@@ -1146,6 +1268,19 @@ export default function FactorPanel({ rpc, model = false }) {
       throw Error('与上版一致，请说明需要调整的图形属性。')
     if (previous?.yMin != null && p.yMin == null) throw Error('前版已固定纵轴，请直接指定新范围和间隔。')
     const notes = [...warnings]
+    if (needsOrderCheck(factor, p)) {
+      const earlier = last?.receipt?.orderCheck
+      if (!earlier?.sourceId)
+        notes.push(
+          '两因素都重复且有缺测。本轮会在本机另建一个行列互换的工程，复核固定效应和计划比较，耗时会增加。不会自动替换原表的统计结果。',
+        )
+      else
+        notes.push(
+          earlier.status === 'same'
+            ? '续改保留原检验与行列互换复核记录。'
+            : '前版的行列互换复核有差异或不完整。修改图形不会消除差异，请先复核统计结果。',
+        )
+    }
     if (p.legendSize != null && !legendSizes.includes(p.legendSize))
       throw Error('图例字号请从 ' + legendSizes.join('、') + ' 磅中选择。')
     if (p.chart === 'line' && p.annotations !== 'none') notes.push(repeatedHint)
@@ -1370,6 +1505,7 @@ export default function FactorPanel({ rpc, model = false }) {
         {!ready && <div className="pf-note">请连接安装了 Prism 的 Windows DSH 执行工程。</div>}
         {valid && (
           <>
+            {ready && <JobNotice factor running={busy === 'run'} />}
             {!last && ready && <ResumePanel factor busy={pending} onResume={resume} />}
             <fieldset className="pf-stack" disabled={pending}>
               <div className="pf-head">
@@ -1458,6 +1594,7 @@ export default function FactorPanel({ rpc, model = false }) {
                   <span className="pf-note">{draft.source} · 待确认</span>
                 </div>
                 <Plan factor={factor} plan={draft.plan} />
+                <DegreesNote factor={factor} plan={draft.plan} />
                 {draft.notes.map((s, i) => (
                   <span key={i} className="pf-warn">
                     {s}
@@ -1484,6 +1621,10 @@ export default function FactorPanel({ rpc, model = false }) {
                       : '已核对各组合观测相互独立，非重复测量。'}
                     已汇总技术重复，确认比较方向及校正，允许在本机 Prism
                     {last ? ' 另存工程副本' : ' 新建双因素工程'}并操作该窗口。
+                    {needsLegacyDfWarning(factor, draft.plan) && '已知本机混合模型的自由度限制。'}
+                    {needsOrderCheck(factor, draft.plan) &&
+                      !last?.receipt?.orderCheck?.sourceId &&
+                      '同意另建并操作行列互换复核工程。'}
                   </span>
                 </label>
                 <button
@@ -1514,7 +1655,13 @@ export default function FactorPanel({ rpc, model = false }) {
         <div className="pf-note">实际执行时可能短暂显示独立的 Prism 窗口，请保存其他工作并避免手动干预。</div>
       </div>
       <div className="pf-sheet pf-stack">
-        {busy === 'run' && <b role="status">等待 Prism 完成双因素分析和回读…</b>}
+        {busy === 'run' && (
+          <b role="status">
+            {draft && needsOrderCheck(factor, draft.plan) && !last?.receipt?.orderCheck?.sourceId
+              ? '等待 Prism 完成原表与行列互换复核，请勿操作专用窗口…'
+              : '等待 Prism 完成双因素分析和回读…'}
+          </b>
+        )}
         {last && <Result last={last} />}
         {factor && !last && <Matrix factor={factor} />}
         {factor && last && (

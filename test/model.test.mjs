@@ -339,7 +339,7 @@ test('reading the native input keeps gaps and late rows even when a preview desi
 })
 
 test('status is minimal, cancellation and missing explicit confirmations block execution', async () => {
-  const expected = { windows: process.platform === 'win32', model: false, version: '0.7.1' }
+  const expected = { windows: process.platform === 'win32', model: false, version: '0.7.3' }
   for (const services of [
     undefined,
     {},

@@ -28,7 +28,7 @@ fi
 run=$PL_DIR
 [[ $1 == --isolated && $run == */workspace/dsh-prismlens/host/???????? &&
    $HOME == "$run/h" && $DSH_HOME == "$run/h/.dsh" && -O "$run" && ! -L "$run" ]] || exit 2
-pkg="$root/build/dsh-prismlens-0.7.1.tgz"
+pkg="$root/build/dsh-prismlens-0.7.3.tgz"
 name=dsh-prismlens
 profile=prismlens-check
 cli="$PL_MODULES/@deepseek-ai/dsh/lib/bin.js"

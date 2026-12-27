@@ -5,7 +5,12 @@ import assert from 'node:assert/strict'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
 import { link, mkdir, mkdtemp, readFile, readdir, rename, rm, symlink, writeFile } from 'node:fs/promises'
-import { compileNativeRequest, stageNativeJob, resumeNativeJob } from '../src/native-audit.js'
+import {
+  compileNativeRequest,
+  stageNativeJob,
+  resumeNativeJob,
+  reserveNativeJob,
+} from '../src/native-audit.js'
 import { runNativeTest } from '../src/native-host.js'
 import { correctionChoices, customCorrection, fillNativePlan, nativeChoices } from '../src/native-plan.js'
 
@@ -328,4 +333,95 @@ test('resume trusts only a requested same-table signed local job with unaltered 
     await assert.rejects(resumeNativeJob(home, ask))
     await writeFile(target, bytes)
   }
+})
+
+const issue = (kind = 'column') => reserveNativeJob({ op: 'nativeReserve', confirmed: true, kind }).jobId
+
+test('only the host assigns opaque single-use IDs. Reservations do not create a folder or grant permission', async (t) => {
+  const home = await temp(t)
+  for (const change of [
+    { confirmed: false },
+    { kind: 'folder' },
+    { op: 'nativeTest' },
+    { path: home },
+    { id: 'a'.repeat(32) },
+  ])
+    assert.throws(
+      () => reserveNativeJob({ op: 'nativeReserve', confirmed: true, kind: 'column', ...change }),
+      /核对/,
+    )
+  const a = issue()
+  const b = issue('grouped')
+  assert.notEqual(a, b)
+  assert.match(a, /^[a-f0-9]{32}$/)
+  assert.deepEqual(await readdir(home), [])
+  for (const id of ['', './', null, 'b'.repeat(32), b, a + ' ', [a], 32, {}])
+    await assert.rejects(stageNativeJob(home, { ...req, reservation: id }), /编号/)
+  await assert.rejects(stageNativeJob(home, { ...req, confirmed: false, reservation: a }), /确认/)
+  assert.deepEqual(await readdir(home), [])
+  const first = await submit(home, { ...req, reservation: a })
+  assert.equal(first.jobId, a)
+  assert.equal(basename(first.folder), 'lab-' + a)
+  await assert.rejects(stageNativeJob(home, { ...req, reservation: a }), /编号/)
+  const readback = await resumeNativeJob(home, {
+    op: 'nativeResume',
+    confirmed: true,
+    groups: inputs,
+    baseId: a,
+  })
+  assert.equal(readback.receipt.jobId, a)
+})
+
+test('expired IDs cannot start a task or interfere with a later reservation', async (t) => {
+  const home = await temp(t)
+  const id = issue()
+  const now = Date.now
+  try {
+    Date.now = () => now() + 121000
+    await assert.rejects(stageNativeJob(home, { ...req, reservation: id }), /失效/)
+    const newer = issue()
+    assert.notEqual(newer, id)
+    assert.deepEqual(await readdir(home), [])
+  } finally {
+    Date.now = now
+  }
+  await assert.rejects(stageNativeJob(home, { ...req, reservation: id }), /失效/)
+})
+test('edits revalidate signed exports before creating a copy and reject statistical drift after the edit', async (t) => {
+  const home = await temp(t)
+  const job = await submit(home)
+  const change = { ...req, baseId: job.jobId, plan: { ...req.plan, chart: 'box' } }
+  for (const name of ['results.csv', 'comparisons.csv', 'graph.png', 'readback.csv', 'version.txt']) {
+    const old = await readFile(join(job.folder, name))
+    const changed = name === 'graph.png' ? Buffer.from(old) : Buffer.concat([old, Buffer.from('changed')])
+    if (name === 'graph.png') changed[30] ^= 1
+    await file(job.folder, name, changed)
+    await assert.rejects(stageNativeJob(home, change))
+    await file(job.folder, name, old)
+  }
+  assert.equal((await readdir(dirname(job.folder))).filter((f) => f.startsWith('lab-')).length, 1)
+  await assert.rejects(submit(home, change, { 'results.csv': 'Statistic,Value\r\n检验,2\r\n' }), /改图时/)
+  const next = await submit(home, change)
+  assert.equal(next.reused, true)
+})
+
+test('recovery distinguishes a running job from an unfinished directory, but accepts only sealed results', async (t) => {
+  const home = await temp(t)
+  const id = issue()
+  const job = await stageNativeJob(home, { ...req, reservation: id })
+  const lookup = { op: 'nativeResume', confirmed: true, groups: inputs, baseId: id }
+  try {
+    await assert.rejects(resumeNativeJob(home, lookup), /仍在运行.*勿重复运行/)
+    await simulate(job.folder, req)
+    await assert.rejects(resumeNativeJob(home, lookup), /等待完成/)
+    const done = await job.finish()
+    assert.equal((await resumeNativeJob(home, lookup)).receipt.jobId, done.jobId)
+  } finally {
+    await job.release()
+  }
+  const later = issue()
+  const abandoned = await stageNativeJob(home, { ...req, reservation: later })
+  await abandoned.release()
+  await assert.rejects(resumeNativeJob(home, { ...lookup, baseId: later }), /尚无成功回执/)
+  assert.equal((await resumeNativeJob(home, lookup)).receipt.jobId, id)
 })

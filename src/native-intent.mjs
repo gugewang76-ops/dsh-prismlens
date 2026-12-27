@@ -1,5 +1,11 @@
 import { columnDisplay, cleanColumnDisplay } from './native-display.js'
-import { checkStudyLanguage, nonNormalHint, unequalHint } from './study-language.js'
+import {
+  checkStudyLanguage,
+  checkGroupReferences,
+  groupReferenceWarning,
+  nonNormalHint,
+  unequalHint,
+} from './study-language.js'
 import {
   fillNativePlan,
   validateNativePlan,
@@ -177,6 +183,7 @@ export function nativeInstruction(text, retainFields = false) {
 
 function readPairs(clause, tokenize, count) {
   const marked = tokenize(clause)
+  checkGroupReferences(marked)
   const ids = [...marked.matchAll(/\0(\d+)\0/g)].map((m) => +m[1])
   const all = Array.from({ length: count }, (_, i) => i)
   if (/两两比较|两两对比|所有组之间|all\s+pairs/i.test(marked) && !ids.length)
@@ -380,7 +387,9 @@ export function parseNativeIntent(text, groups, previous = {}) {
         '',
       )
       .replace(/([^,;。!?\n]+?)\s*(?:为|是|作|作为|设为)\s*(?:对照组?|参照组?)/g, (whole, ref) => {
-        const id = tokenize(ref).match(/\0(\d+)\0/)
+        const tagged = tokenize(ref)
+        const id = tagged.match(/^\s*(?:请)?(?:用|将|以|把|选|设)?\s*\0(\d+)\0\s*(?:组)?\s*$/)
+        if (!id) reject(groupReferenceWarning)
         if (patch.correction === 'dunnett' && (!id || +id[1] !== 0))
           reject('Dunnett 使用首列作对照，请调整列顺序或选择自定义比较。')
         return id ? ' ' : whole
@@ -456,6 +465,7 @@ export function parseNativeIntent(text, groups, previous = {}) {
         set('annotations', 'p')
       const marked = tokenize(part)
       const iGroup = marked.indexOf('\0')
+      if (iGroup === -1) checkGroupReferences(marked)
       const iTest = marked.search(/比较|检验|对比/)
       const iStyle = marked.search(
         /显示|标注|展示|标出|只标|仅标|图上保留|图中保留|图上只|图中只|精确\s*p|星号|括号/i,

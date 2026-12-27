@@ -192,3 +192,65 @@ export function checkStudyLanguage(raw, { grouped = false } = {}) {
   )
     refuse('显著性标注必须来自 Prism 的实际检验，不能手工指定星数或结果。')
 }
+
+// A successful substring lookup is not evidence that a group exists. Validate
+// the text between the placeholders as well. In particular, an unknown group
+// followed by "与对照组比较" must never be promoted to all-vs-control.
+export const groupReferenceWarning =
+  '组名可能只匹配了一部分，或比较对象不完整。请核对表头，逐对写出完整名称，用逗号分开比较与其他要求。'
+export function checkGroupReferences(marked, preview = false) {
+  const parts = marked.trim().split(/\0\d+\0/g)
+  if (parts.length === 1) {
+    // No names matched. Do not silently expand an explicit, unknown request
+    // to every pair (e.g. a Tukey plan) or all of the annotations.
+    const s = marked
+      .trim()
+      .replace(/\s+/g, '')
+      .replace(
+        /(?:主效应|模型|检验|校正|统计)(?:与|和)(?:交互作用|交互项|交互|比较|校正|模型|检验|统计)/g,
+        '',
+      )
+      .replace(/(?:显著性|星号|标注|文字|标签|P值)(?:与|和)括号/gi, '')
+    const named =
+      /(?:比较|对比|标注?|显示|展示|保留|指定|选择).{1,70}(?:与|和|跟|、|以及).+|(?:与|和|跟).+(?:比较|对比|相比)|(?:组|列|行|期)(?:与|和|跟|对比|、).+(?:组|列|行|期)|\b(?:vs|versus)\b/i.test(
+        s,
+      )
+    const exclusive = /(?:只|仅)(?:需要|要|做|在图上|在图中)?(?:比较|对比|标注?|显示|展示|保留|画出)/.exec(s)
+    const requested = exclusive && s.slice(exclusive.index + exclusive[0].length)
+    const generic =
+      /^(?:各组|两组|所有|全部|组间|所有组|全部组|主效应|总体|整体|交互|简单效应|平均|均值|均数|中位数|两两|多重|配对|差值|组对|显著|不显著|有显著|达到显著|星号|星标|括号|精确|调整后|校正后|具体|p(?:值|value|[<=>]))/i
+    const unmatched =
+      /(?:比较|对比)(?!所有|全部|各|每|组间|两|不同|多|独立|配对|实验|三组|四组|每个)[^,;。!?\n]{1,40}组(?:间|$)|(?:以|把|将|用).+(?:为|作为|做|作|当|视为)(?:参照|基准|对照)(?:组|水平)?$|^(?:对照|参照|基准)(?:组|水平)?(?:为|是|设为).+/.test(
+        s,
+      )
+    if (named || unmatched || (requested && !generic.test(requested))) throw Error(groupReferenceWarning)
+    return
+  }
+  const start = parts
+    .shift()
+    .trim()
+    .replace(/[:：]\s*$/, '')
+    .trim()
+  const end = parts.pop().trim()
+  const lead =
+    /(?:比较|对比|检验|匹配|指定(?:组对|水平)?|选择|追加|添加|增加|加入|移除|删除|去掉|隐藏|保留(?:图中|图上)?|显示|画出|展示|标出|标明|标注?|只画|仅画|比较对象(?:是|为)|\bcompare|\bshow|\btest)$/i
+  const inclusive =
+    /^(?:请)?(?:(?:将|让|比较|把)?(?:各|每|所有|其余|其他|其它)(?:的)?(?:行|列|组|水平))?(?:分别|各自|都|均)?(?:与|和|跟|对)$/i
+  const connector =
+    /^(?:组\s*)?(?:、|vs\.?|v\.|versus|[-–—−/]|(?:分别|各自|均|都)?(?:与|和|跟|对比|对|比|相较于|比较)|以及|及)$/i
+  const tail =
+    /^(?:组\s*)?(?:(?:的|之间的?)?\s*(?:(?:两两)?(?:比较|差异|对比|相比|检验|组对)|显著性|(?:显著性)?(?:标注|星号|括号)|(?:精确|具体|校正后|调整后)?\s*p\s*(?:值|value))|(?:分别|各自|均|都)?(?:与|和|跟)(?:其余|其他|其它|各|每|所有)(?:行|列|组|水平)(?:比较|对比|相比)?|vs\s*all|(?:作|设|当|视)?为(?:基准|对照|参照)组?)?$/i
+  const color =
+    /^(?:组\s*)?(?:的)?(?:颜色|配色)?\s*(?:改为|设为|改成|调成|换成|调整为|显示为|用|为|是)?\s*(?:#[0-9a-f]{6}|[深浅]?[蓝红橙橘绿青紫粉灰黑黄白]色|blue|red|orange|green|purple|teal|pink|gr[ae]y)$/i
+  const prefixOk =
+    !start ||
+    lead.test(start) ||
+    inclusive.test(start) ||
+    /^(?:请)?(?:以|用|将|把|给|选取|选|只选|仅选)$/.test(start)
+  if (
+    !prefixOk ||
+    parts.some((p) => !connector.test(p.trim())) ||
+    (!tail.test(end) && !(preview && color.test(end)))
+  )
+    throw Error(groupReferenceWarning)
+}
