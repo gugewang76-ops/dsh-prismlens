@@ -1,0 +1,75 @@
+{
+  "name": "dsh-prismlens",
+  "version": "0.7.1",
+  "description": "统计绘图助手 · PrismLens for DSH. Plan comparisons, run native GraphPad Prism analyses and revise editable graphs on Windows.",
+  "license": "UNLICENSED",
+  "private": true,
+  "type": "module",
+  "keywords": [
+    "dsh-plugin",
+    "deepseek-harness",
+    "GraphPad",
+    "统计绘图"
+  ],
+  "main": "./index.js",
+  "exports": {
+    ".": "./index.js",
+    "./client": "./lib/client.js",
+    "./locale/*.json": "./locale/*.json",
+    "./package.json": "./package.json",
+    "./icon": "./assets/icon.svg",
+    "./cordis.patch.yml": "./cordis.patch.yml"
+  },
+  "files": [
+    "index.js",
+    "cordis.patch.yml",
+    "lib/client.js",
+    "locale",
+    "assets/*.svg",
+    "assets/*.png",
+    "examples/*.tsv",
+    "skills",
+    "src/*.js",
+    "src/native-intent.mjs",
+    "native/PrismLensLab.exe",
+    "native/PrismLensLab.cs",
+    "native/build-windows.ps1",
+    "docs",
+    "THIRD_PARTY.md"
+  ],
+  "engines": {
+    "dsh": ">=0.3.0-rc.3 <0.4.0"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-react",
+        "@deepseek-ai/dsh-client-ui-layout",
+        "@deepseek-ai/dsh-client-ui-sidebar",
+        "@deepseek-ai/dsh-client-ui-workspace",
+        "@deepseek-ai/dsh-client-locale",
+        "@deepseek-ai/dsh-api-gateway",
+        "@deepseek-ai/dsh-api-remotes"
+      ]
+    }
+  },
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "test": "node --test test/*.test.mjs",
+    "preview": "node scripts/e2e.mjs",
+    "packaging": "npm run build && npm test && npm pack --pack-destination build",
+    "host": "bash scripts/host.sh"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2",
+    "playwright-core": "1.66.1",
+    "react": "19.2.3",
+    "react-dom": "19.2.3",
+    "fflate": "0.8.4",
+    "prettier": "3.6.2"
+  }
+}
